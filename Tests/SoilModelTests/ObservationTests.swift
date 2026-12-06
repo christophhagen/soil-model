@@ -5,7 +5,7 @@ import Testing
 @testable import SoilModel
 
 /// A thread-safe flag to record observation callbacks
-private final class Flag: @unchecked Sendable {
+final class Flag: @unchecked Sendable {
 
     private let lock = NSLock()
 

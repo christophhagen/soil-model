@@ -19,12 +19,17 @@ import Soil
  All model data is placed below the `root` path of the context, which allows integrating the models into a larger SOIL tree.
  The storage can be shared with other SOIL components (e.g. `HostedObservableStorage`) to synchronize the data.
  Use ``receiver`` to feed external updates into the storage, so that models are notified about the changes.
+
+ Changes can be collected in an editing context (see ``editingContext(isolated:)``), and written together using ``save()``.
  */
 @MainActor
 public final class ModelContext: nonisolated Observation.Observable {
 
     /// The storage containing the model data
     public let storage: any SynchronousStorage
+
+    /// The storage for properties with ``PropertyPersistence/ephemeral`` persistence, which are only kept in memory
+    let ephemeralStorage: any SynchronousStorage
 
     /// The path below which all model data is stored
     public let root: Path
@@ -36,8 +41,14 @@ public final class ModelContext: nonisolated Observation.Observable {
     /// The registered model types, indexed by their model id
     private var registeredTypes: [PathComponent: Model.Type] = [:]
 
+    /// The storages with the uncommitted changes and the parent context, if this is an editing context
+    let editing: Editing?
+
     /// The registrar to track changes to the set of instances
     private let observationRegistrar = ObservationRegistrar()
+
+    /// Values waiting to be written due to a debounced write strategy, indexed by the path relative to the root
+    private var pendingWrites: [Path: PendingWrite] = [:]
 
     /// Weak references to all instance objects, to provide a single object for each instance
     private var instances: [InstanceKey: WeakModel] = [:]
@@ -53,16 +64,36 @@ public final class ModelContext: nonisolated Observation.Observable {
      */
     public init(storage: any SynchronousStorage, root: Path = [], models: [Model.Type] = []) {
         self.storage = storage
+        self.ephemeralStorage = InMemorySynchronousStorage()
         self.root = root
         self.time = nil
+        self.editing = nil
         models.forEach(register)
     }
 
     private init(snapshotOf context: ModelContext, at time: Timestamp) {
         self.storage = context.storage
+        self.ephemeralStorage = context.ephemeralStorage
         self.root = context.root
         self.time = time
+        self.editing = nil
         self.registeredTypes = context.registeredTypes
+    }
+
+    /// Create an editing context, which collects all changes until they are saved to the parent context
+    init(editing parent: ModelContext, isolated: Bool) {
+        // Editing a snapshot starts from the state of the snapshot
+        let baseTime = parent.time ?? (isolated ? .current() : nil)
+        let editing = Editing(
+            storage: EditingStorage(base: parent.storage, baseTime: baseTime),
+            ephemeralStorage: EditingStorage(base: parent.ephemeralStorage, baseTime: baseTime),
+            parent: parent)
+        self.storage = editing.storage
+        self.ephemeralStorage = editing.ephemeralStorage
+        self.root = parent.root
+        self.time = nil
+        self.editing = editing
+        self.registeredTypes = parent.registeredTypes
     }
 
     /// `true`, if the context is a read-only snapshot
@@ -95,16 +126,7 @@ public final class ModelContext: nonisolated Observation.Observable {
 
     /// Collect the keys of all properties of a model (including superclasses) by reflecting a temporary instance
     func propertyKeys(of type: Model.Type) -> [PathComponent] {
-        let probe = type.init(context: self, id: "")
-        var keys: [PathComponent] = []
-        var mirror: Mirror? = Mirror(reflecting: probe)
-        while let current = mirror {
-            keys += current.children.compactMap { child in
-                (child.value as? PropertyKeyed)?.key(forLabel: child.label)
-            }
-            mirror = current.superclassMirror
-        }
-        return keys
+        type.init(context: self, id: "").propertyKeys
     }
 
     // MARK: Instances
@@ -178,7 +200,9 @@ public final class ModelContext: nonisolated Observation.Observable {
      - Returns: A read-only context
      */
     public func snapshot(at time: Timestamp) -> ModelContext {
-        ModelContext(snapshotOf: self, at: time)
+        // Write pending values, so that they are included in the snapshot
+        flushPendingWrites()
+        return ModelContext(snapshotOf: self, at: time)
     }
 
     // MARK: Internal access
@@ -203,18 +227,52 @@ public final class ModelContext: nonisolated Observation.Observable {
         return object(registered, id: id) as? M
     }
 
-    /// Read the value at a path relative to the root
-    func value(at path: Path) -> Value? {
-        storage.value(for: root + path, beforeOrAt: time)
+    /// The storage for the values of properties with a persistence
+    func storage(for persistence: PropertyPersistence) -> any SynchronousStorage {
+        persistence == .ephemeral ? ephemeralStorage : storage
     }
 
-    /// Write a value at a path relative to the root
-    func set(_ value: Value, at path: Path) {
+    /// Read the value at a path relative to the root, including values waiting to be written
+    func value(at path: Path, persistence: PropertyPersistence = .history) -> Value? {
+        if time == nil, let pending = pendingWrites[path] {
+            return pending.sample.value
+        }
+        return storage(for: persistence).value(for: root + path, beforeOrAt: time)
+    }
+
+    /// Write a value at a path relative to the root, according to the options of a property
+    func set(_ value: Value, at path: Path, options: PropertyOptions = .default) {
         guard !isReadOnly else {
             assertionFailure("Attempt to modify a read-only snapshot at \(path)")
             return
         }
-        storage.accept(Sample(value: value, timestamp: .current()), for: root + path)
+        let sample = Sample(value: value, timestamp: .current())
+        guard case .debounced(let delay) = options.writeStrategy else {
+            // A direct write replaces any value waiting to be written
+            pendingWrites.removeValue(forKey: path)?.task.cancel()
+            write(sample, at: path, persistence: options.persistence)
+            return
+        }
+        scheduleWrite(of: sample, at: path, persistence: options.persistence, after: delay)
+    }
+
+    /// Write a sample to the storage, removing older samples if needed
+    private func write(_ sample: Sample, at path: Path, persistence: PropertyPersistence) {
+        let storage = storage(for: persistence)
+        let fullPath = root + path
+        if persistence == .mostRecent {
+            storage.delete(path: fullPath, from: nil, to: sample.time, depth: 0)
+        }
+        storage.accept(sample, for: fullPath)
+    }
+
+    /// Write an empty value to all properties of an instance, so that the default values are used
+    func clearProperties(of instance: Model) {
+        for property in instance.properties {
+            let options = PropertyOptions(persistence: property.options.persistence, writeStrategy: .always)
+            set(.null, at: instance.instancePath + [property.key], options: options)
+        }
+        instance.notifyAllChanges()
     }
 
     /// Set the status of an instance, and notify observers
@@ -230,9 +288,82 @@ public final class ModelContext: nonisolated Observation.Observable {
             assertionFailure("Attempt to purge \(instance.instancePath) from a read-only snapshot")
             return
         }
+        discardPendingWrites(below: instance.instancePath)
         storage.delete(path: instance.path, from: nil, to: nil, depth: nil)
+        ephemeralStorage.delete(path: instance.path, from: nil, to: nil, depth: nil)
         instance.notifyAllChanges()
         notifyInstancesChanged(of: type(of: instance).modelId)
+    }
+
+    // MARK: Debounced writes
+
+    /// A value waiting to be written
+    private struct PendingWrite {
+
+        /// The sample to write, with the time of the assignment
+        let sample: Sample
+
+        /// The persistence of the property
+        let persistence: PropertyPersistence
+
+        /// The task which writes the value after the delay
+        let task: Task<Void, Never>
+    }
+
+    /// `true`, if values are waiting to be written due to a debounced write strategy
+    var hasPendingWrites: Bool {
+        !pendingWrites.isEmpty
+    }
+
+    /// Check if a value is waiting to be written for a path relative to the root
+    func hasPendingWrite(at path: Path) -> Bool {
+        pendingWrites[path] != nil
+    }
+
+    /// Schedule a write, replacing a previously scheduled write for the same path
+    private func scheduleWrite(of sample: Sample, at path: Path, persistence: PropertyPersistence, after delay: Duration) {
+        pendingWrites[path]?.task.cancel()
+        // The task keeps the context alive until the value is written
+        let task = Task {
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            // A new value may have been assigned while waiting for the main actor
+            guard !Task.isCancelled else {
+                return
+            }
+            self.writePendingValue(at: path)
+        }
+        pendingWrites[path] = PendingWrite(sample: sample, persistence: persistence, task: task)
+    }
+
+    /// Write the value waiting for a path, if it differs from the stored value
+    private func writePendingValue(at path: Path) {
+        guard let pending = pendingWrites.removeValue(forKey: path) else {
+            return
+        }
+        pending.task.cancel()
+        guard storage(for: pending.persistence).value(for: root + path) != pending.sample.value else {
+            return
+        }
+        write(pending.sample, at: path, persistence: pending.persistence)
+    }
+
+    /// Immediately write all values waiting to be written
+    func flushPendingWrites() {
+        for path in pendingWrites.keys {
+            writePendingValue(at: path)
+        }
+    }
+
+    /// Discard all values waiting to be written for paths with a prefix
+    func discardPendingWrites(below prefix: Path = []) {
+        for (path, pending) in pendingWrites where path.hasPrefix(prefix) {
+            pending.task.cancel()
+            pendingWrites[path] = nil
+        }
     }
 
     // MARK: Observation
@@ -244,6 +375,47 @@ public final class ModelContext: nonisolated Observation.Observable {
 
     private func notifyInstancesChanged(of modelId: PathComponent) {
         observationRegistrar.withMutation(of: self, keyPath: \.[instancesOf: modelId]) { }
+    }
+
+    /// Notify observers of all instances and queries, e.g. after discarding changes
+    func notifyAllInstancesChanged() {
+        let objects = instances.values.compactMap(\.value)
+        for object in objects {
+            object.notifyAllChanges()
+        }
+        let modelIds = Set(registeredTypes.keys).union(objects.map { type(of: $0).modelId })
+        for modelId in modelIds {
+            notifyInstancesChanged(of: modelId)
+        }
+    }
+
+    /**
+     Notify observers about data deleted from the storage.
+     - Parameter path: The full path of the deleted node in the storage
+     */
+    func storageDidDelete(at path: Path) {
+        guard path.hasPrefix(root) else {
+            if root.hasPrefix(path) {
+                notifyAllInstancesChanged()
+            }
+            return
+        }
+        let path = path.removing(prefix: root)
+        guard path.count >= 2 else {
+            notifyAllInstancesChanged()
+            return
+        }
+        let modelId = path[0]
+        guard let instance = cachedObject(model: modelId, id: path[1]) else {
+            notifyInstancesChanged(of: modelId)
+            return
+        }
+        if path.count == 2 {
+            instance.notifyAllChanges()
+            notifyInstancesChanged(of: modelId)
+        } else {
+            instance.notifyChange(of: path[2])
+        }
     }
 
     /**
@@ -322,7 +494,7 @@ public final class ModelContext: nonisolated Observation.Observable {
     }
 
     /// Get the single object for an instance, or create it
-    private func object<M: Model>(_ type: M.Type, id: PathComponent) -> M {
+    func object<M: Model>(_ type: M.Type, id: PathComponent) -> M {
         let key = InstanceKey(model: type.modelId, id: id)
         if let existing = instances[key]?.value as? M {
             return existing

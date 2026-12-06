@@ -32,6 +32,16 @@ import Soil
  `@Property` can be used with all types conforming to ``ValueConvertible``.
  To link to other models, use ``Reference`` and ``ReferenceList``.
 
+ The persistence and write strategy can be specified for each property:
+
+ ```swift
+ @Property(writeStrategy: .debounced(.seconds(1)))
+ var notes: String // Only written after typing has paused for one second
+
+ @Property(persistence: .mostRecent, writeStrategy: .onChange)
+ var lastSeen: Date? // Keeps no history, and skips unchanged values
+ ```
+
  The projected value (e.g. `person.$name`) provides access to the SOIL node of the property, including its history.
  */
 @propertyWrapper
@@ -42,6 +52,9 @@ public struct Property<Value: ValueConvertible> {
 
     /// The value to use if the storage contains no value for the property
     let defaultValue: Value
+
+    /// The options specifying how values are stored
+    let options: PropertyOptions
 
     /**
      The wrapped value is accessed through the enclosing model.
@@ -66,28 +79,37 @@ public struct Property<Value: ValueConvertible> {
      Create a property with a default value.
      - Parameter wrappedValue: The value to use if the storage contains no value for the property
      - Parameter key: The unique key of the property within the model. Uses the property name, if `nil`.
+     - Parameter persistence: How the values of the property are kept
+     - Parameter writeStrategy: When new values are written
      */
-    public init(wrappedValue: Value, _ key: PathComponent? = nil) {
+    public init(wrappedValue: Value, _ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always) {
         self.explicitKey = key
         self.defaultValue = wrappedValue
+        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy)
     }
 
     /**
      Create a property which uses the default value of the type.
      - Parameter key: The unique key of the property within the model. Uses the property name, if `nil`.
+     - Parameter persistence: How the values of the property are kept
+     - Parameter writeStrategy: When new values are written
      */
-    public init(_ key: PathComponent? = nil) where Value: Defaultable {
+    public init(_ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always) where Value: Defaultable {
         self.explicitKey = key
         self.defaultValue = .default
+        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy)
     }
 
     /**
      Create an optional property, which defaults to `nil`.
      - Parameter key: The unique key of the property within the model. Uses the property name, if `nil`.
+     - Parameter persistence: How the values of the property are kept
+     - Parameter writeStrategy: When new values are written
      */
-    public init(_ key: PathComponent? = nil) where Value: ExpressibleByNilLiteral {
+    public init(_ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always) where Value: ExpressibleByNilLiteral {
         self.explicitKey = key
         self.defaultValue = nil
+        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy)
     }
 
     /**
@@ -102,12 +124,12 @@ public struct Property<Value: ValueConvertible> {
         get {
             let wrapper = instance[keyPath: storageKeyPath]
             let key = wrapper.key(for: storageKeyPath)
-            instance.access(key, keyPath: wrappedKeyPath)
-            return instance.context.value(at: instance.instancePath + [key])
+            return instance.read(key, options: wrapper.options, keyPath: wrappedKeyPath)
                 .flatMap { Value(soilValue: $0) } ?? wrapper.defaultValue
         }
         set {
-            let key = instance[keyPath: storageKeyPath].key(for: storageKeyPath)
+            let wrapper = instance[keyPath: storageKeyPath]
+            let key = wrapper.key(for: storageKeyPath)
             let value: Soil.Value
             do {
                 value = try newValue.soilValue
@@ -116,9 +138,7 @@ public struct Property<Value: ValueConvertible> {
                 assertionFailure("Failed to convert value for property '\(key)' of \(instance.instancePath): \(error)")
                 return
             }
-            instance.mutate(key, keyPath: wrappedKeyPath) {
-                instance.context.set(value, at: instance.instancePath + [key])
-            }
+            instance.write(value, key: key, options: wrapper.options, keyPath: wrappedKeyPath)
         }
     }
 
@@ -132,7 +152,7 @@ public struct Property<Value: ValueConvertible> {
         storage storageKeyPath: ReferenceWritableKeyPath<M, Self>
     ) -> PropertyNode<Value> {
         let wrapper = instance[keyPath: storageKeyPath]
-        return PropertyNode(model: instance, key: wrapper.key(for: storageKeyPath), defaultValue: wrapper.defaultValue)
+        return PropertyNode(model: instance, key: wrapper.key(for: storageKeyPath), defaultValue: wrapper.defaultValue, options: wrapper.options)
     }
 }
 
@@ -152,5 +172,22 @@ extension Model {
         let model = self as! M
         registerObservation(of: key, keyPath: keyPath)
         observationRegistrar.withMutation(of: model, keyPath: keyPath, mutation)
+    }
+
+    /// Read the value of a property (including pending writes), and track the access for observation
+    func read<M: Model, T>(_ key: PathComponent, options: PropertyOptions, keyPath: KeyPath<M, T>) -> Soil.Value? {
+        access(key, keyPath: keyPath)
+        return context.value(at: instancePath + [key], persistence: options.persistence)
+    }
+
+    /// Write the value of a property according to its options, and notify observers
+    func write<M: Model, T>(_ value: Soil.Value, key: PathComponent, options: PropertyOptions, keyPath: KeyPath<M, T>) {
+        let path = instancePath + [key]
+        if options.writeStrategy == .onChange, context.value(at: path, persistence: options.persistence) == value {
+            return
+        }
+        mutate(key, keyPath: keyPath) {
+            context.set(value, at: path, options: options)
+        }
     }
 }

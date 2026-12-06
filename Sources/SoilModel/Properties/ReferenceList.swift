@@ -23,6 +23,9 @@ public struct ReferenceList<S: SequenceInitializable> where S.Element: Model {
     /// The key of the property, or `nil` to use the property name
     let explicitKey: PathComponent?
 
+    /// The options specifying how values are stored
+    let options: PropertyOptions
+
     /**
      The wrapped value is accessed through the enclosing model.
      - Warning: Direct access is not possible, since the wrapper requires the context of the enclosing model.
@@ -36,9 +39,12 @@ public struct ReferenceList<S: SequenceInitializable> where S.Element: Model {
     /**
      Create a reference list.
      - Parameter key: The unique key of the property within the model. Uses the property name, if `nil`.
+     - Parameter persistence: How the values of the property are kept
+     - Parameter writeStrategy: When new values are written
      */
-    public init(_ key: PathComponent? = nil) {
+    public init(_ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always) {
         self.explicitKey = key
+        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy)
     }
 
     /**
@@ -51,19 +57,18 @@ public struct ReferenceList<S: SequenceInitializable> where S.Element: Model {
         storage storageKeyPath: ReferenceWritableKeyPath<M, Self>
     ) -> S {
         get {
-            let key = instance[keyPath: storageKeyPath].key(for: storageKeyPath)
-            instance.access(key, keyPath: wrappedKeyPath)
-            guard case .list(let values) = instance.context.value(at: instance.instancePath + [key]) else {
+            let wrapper = instance[keyPath: storageKeyPath]
+            let key = wrapper.key(for: storageKeyPath)
+            guard case .list(let values) = instance.read(key, options: wrapper.options, keyPath: wrappedKeyPath) else {
                 return S([])
             }
             return S(values.compactMap { instance.context.instance(referencedBy: $0, as: S.Element.self) })
         }
         set {
-            let key = instance[keyPath: storageKeyPath].key(for: storageKeyPath)
+            let wrapper = instance[keyPath: storageKeyPath]
+            let key = wrapper.key(for: storageKeyPath)
             let value: Value = .list(newValue.map(\.referenceValue))
-            instance.mutate(key, keyPath: wrappedKeyPath) {
-                instance.context.set(value, at: instance.instancePath + [key])
-            }
+            instance.write(value, key: key, options: wrapper.options, keyPath: wrappedKeyPath)
         }
     }
 }

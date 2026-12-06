@@ -5,6 +5,9 @@ protocol PropertyKeyed {
 
     /// The key provided in the declaration, or `nil` if the key is derived from the property name
     var explicitKey: PathComponent? { get }
+
+    /// The options specifying how values are stored
+    var options: PropertyOptions { get }
 }
 
 extension PropertyKeyed {

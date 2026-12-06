@@ -66,3 +66,21 @@ final class DuplicateKeys: Model {
     @Property("value")
     var other: String
 }
+
+final class Note: Model {
+
+    @Property(writeStrategy: .onChange)
+    var title: String
+
+    @Property(persistence: .mostRecent)
+    var state: String
+
+    @Property(persistence: .ephemeral)
+    var draft: String
+
+    @Property(writeStrategy: .debounced(.milliseconds(50)))
+    var text: String
+
+    @Property
+    var isDone: Bool
+}

@@ -57,8 +57,9 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
     /// The unique id of the instance among all instances of the model
     public nonisolated let id: PathComponent
 
-    /// The context that manages the instance
-    public unowned let context: ModelContext
+    /// The context that manages the instance.
+    /// The context only keeps weak references to its instances, so the strong reference creates no cycle.
+    public let context: ModelContext
 
     /// The registrar to track access and changes to the properties
     let observationRegistrar = ObservationRegistrar()
@@ -119,10 +120,103 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
     }
 
     /**
+     Mark the instance as deleted, and reset all properties to their default values.
+
+     The previous values remain in the history of the properties.
+     Use this function if the instance id may be reused, and the previous values should not reappear.
+     */
+    public func deleteAndClearProperties() {
+        context.clearProperties(of: self)
+        delete()
+    }
+
+    /**
      Remove the instance and all of its data (including the history) from the storage.
      */
     public func purge() {
         context.purge(self)
+    }
+
+    // MARK: Properties
+
+    /// The keys of all persisted properties of the model, including those of superclasses
+    public var propertyKeys: [PathComponent] {
+        properties.map(\.key)
+    }
+
+    /// The keys and options of all persisted properties, collected by reflecting the property wrappers
+    var properties: [(key: PathComponent, options: PropertyOptions)] {
+        var result: [(key: PathComponent, options: PropertyOptions)] = []
+        var mirror: Mirror? = Mirror(reflecting: self)
+        while let current = mirror {
+            for child in current.children {
+                guard let wrapper = child.value as? PropertyKeyed,
+                      let key = wrapper.key(forLabel: child.label) else {
+                    continue
+                }
+                result.append((key, wrapper.options))
+            }
+            mirror = current.superclassMirror
+        }
+        return result
+    }
+
+    // MARK: History and contexts
+
+    /**
+     Get all changes to the instance, including changes of the status.
+
+     ```swift
+     for change in alice.history() {
+         print(change.key ?? "status", change.sample)
+     }
+     ```
+
+     - Parameter start: The start of the interval (exclusive, `nil` meaning from beginning of time)
+     - Parameter end: The end of the interval (inclusive, `nil` meaning up to the time of the context)
+     - Returns: The changes in the interval, oldest first
+     */
+    public func history(after start: Timestamp? = nil, upTo end: Timestamp? = nil) -> [ModelChange] {
+        // Use a start before all samples to force ascending order
+        let start = start ?? .distantPast
+        let end = end ?? context.time ?? .distantFuture
+        var changes: [ModelChange] = []
+        for storage in [context.storage, context.ephemeralStorage] {
+            let tree = storage.tree(for: path, from: start, to: end, depth: 1, limitPerNode: nil)
+            changes += tree.samples.map { ModelChange(key: nil, sample: $0) }
+            for (key, child) in tree.children {
+                changes += child.samples.map { ModelChange(key: key, sample: $0) }
+            }
+        }
+        return changes.sorted { $0.sample.time < $1.sample.time }
+    }
+
+    /**
+     Get the instance as it was at a specific point in time.
+
+     The returned object belongs to a read-only snapshot (see ``ModelContext/snapshot(at:)``).
+     - Parameter time: The point in time
+     - Returns: The instance, or `nil`, if the instance didn't exist at the time
+     */
+    public func snapshot(at time: Timestamp) -> Self? {
+        context.snapshot(at: time).get(Self.self, id: id)
+    }
+
+    /**
+     Get the object for this instance in another context, e.g. to edit it in an editing context.
+
+     ```swift
+     let editor = context.editingContext()
+     let editedAlice = alice.instance(in: editor)
+     editedAlice.name = "Alicia"
+     editor.save()
+     ```
+
+     - Parameter context: The context in which the instance is needed
+     - Returns: The object for the instance in the context
+     */
+    public func instance(in context: ModelContext) -> Self {
+        context.object(Self.self, id: id)
     }
 
     // MARK: Observation
@@ -174,4 +268,16 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
         hasher.combine(Self.modelId)
         hasher.combine(id)
     }
+}
+
+/**
+ A change to a model instance (see ``Model/history(after:upTo:)``).
+ */
+public struct ModelChange: Sendable {
+
+    /// The key of the changed property, or `nil` for a change of the instance status
+    public let key: PathComponent?
+
+    /// The new value with the time of the change
+    public let sample: Sample
 }

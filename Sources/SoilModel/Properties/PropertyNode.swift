@@ -25,14 +25,28 @@ public struct PropertyNode<Value: ValueConvertible> {
     /// The value used if no value is stored
     let defaultValue: Value
 
+    /// The options specifying how values are stored
+    let options: PropertyOptions
+
     /// The full path of the property in the storage
     public var path: Path {
         model.path + [key]
     }
 
-    /// The most recent sample of the property, if one exists
+    /// The storage containing the values of the property
+    private var storage: any SynchronousStorage {
+        model.context.storage(for: options.persistence)
+    }
+
+    /// The most recent sample of the property in the storage, if one exists
+    /// - Note: Values which are not yet written due to a ``WriteStrategy/debounced(_:)`` strategy are not included.
     public var currentSample: Sample? {
-        model.context.storage.sample(for: path, beforeOrAt: model.context.time)
+        storage.sample(for: path, beforeOrAt: model.context.time)
+    }
+
+    /// Indicate if a value is waiting to be written, due to a ``WriteStrategy/debounced(_:)`` strategy
+    public var hasPendingWrite: Bool {
+        model.context.hasPendingWrite(at: model.instancePath + [key])
     }
 
     /**
@@ -41,7 +55,7 @@ public struct PropertyNode<Value: ValueConvertible> {
      - Returns: The value at the given time, or the default value
      */
     public func value(at time: Timestamp) -> Value {
-        model.context.storage.value(for: path, beforeOrAt: time)
+        storage.value(for: path, beforeOrAt: time)
             .flatMap { Value(soilValue: $0) } ?? defaultValue
     }
 
@@ -54,7 +68,7 @@ public struct PropertyNode<Value: ValueConvertible> {
      - Returns: The values of the property in the interval, oldest first
      */
     public func history(after start: Timestamp? = nil, upTo end: Timestamp? = nil) -> [Timestamped<Value>] {
-        model.context.storage.samples(for: path, after: start, upTo: end ?? model.context.time)
+        storage.samples(for: path, after: start, upTo: end ?? model.context.time)
             .compactMap { sample in
                 Value(soilValue: sample.value).map { Timestamped(value: $0, timestamp: sample.time) }
             }

@@ -119,6 +119,33 @@ struct Address: Codable, ValueConvertible {
 Each property has a default value, which is used if no (valid) value is stored.
 It can be omitted for optionals (`nil`) and types conforming to `Defaultable` (e.g. `0`, `""`, `[]`).
 
+### Persistence and write strategy
+
+Each wrapper accepts a `persistence` and a `writeStrategy`, to control how values are stored:
+
+```swift
+@Property(writeStrategy: .debounced(.seconds(1)))
+var notes: String // Written once typing has paused for one second
+
+@Property(persistence: .mostRecent, writeStrategy: .onChange)
+var lastSeen: Date? // No history, and unchanged values are skipped
+```
+
+| Persistence | Behaviour |
+| --- | --- |
+| `.history` (default) | All values are kept, so the full history is available |
+| `.mostRecent` | Older values are deleted with each write (deletions are not forwarded to other SOIL components) |
+| `.ephemeral` | Values are only kept in memory by the context, and are neither persisted nor synchronized |
+
+| Write strategy | Behaviour |
+| --- | --- |
+| `.always` (default) | Each assignment writes a new sample |
+| `.onChange` | Assignments are skipped if the value is unchanged |
+| `.debounced(Duration)` | Values are visible immediately, but only written after no new value was assigned for the duration |
+
+Debounced values are written with the time of the last assignment, and only if they differ from the stored value.
+Use `context.save()` to write them immediately (e.g. when the app moves to the background), or `context.discardChanges()` to drop them.
+
 ### References
 
 References can point to subclasses of the declared type, if the subclass is registered with the context:
@@ -144,6 +171,9 @@ let adults = context.all(Person.self, where: { $0.age >= 18 })
 alice.delete()   // Marks the instance as deleted, keeps all data
 alice.restore()  // Undo the deletion
 alice.purge()    // Removes all data, including the history
+
+alice.deleteAndClearProperties() // Deletes, and resets all properties to their defaults (history is kept)
+alice.propertyKeys               // The keys of all properties
 ```
 
 ### History
@@ -157,7 +187,31 @@ alice.$name.value(at: yesterday) // The value at a point in time
 
 let snapshot = context.snapshot(at: yesterday) // A read-only context showing past data
 let oldAlice = snapshot.get(Person.self, id: "alice")
+let pastAlice = alice.snapshot(at: yesterday)  // Shorthand for the same
+
+alice.history()                  // All changes of the instance (properties and status), oldest first
 ```
+
+### Editing contexts
+
+Changes can be collected in an editing context, and written together when ready:
+
+```swift
+let editor = context.editingContext()
+
+let item = editor.create(Item.self) { $0.name = "New" }
+let edited = alice.instance(in: editor) // Edit existing instances
+edited.name = "Alicia"
+
+editor.save()           // Writes all changes to `context`, and notifies its observers
+editor.discardChanges() // Or drop them
+```
+
+Changes are not visible in the parent context until they are saved.
+By default, the editing context shows later changes of the parent. Use `editingContext(isolated: true)` to show the data
+at the time of creation instead. Editing contexts can also be created from snapshots, to start from a past state.
+
+> Observers of an editing context are not notified about changes made to the parent while editing.
 
 ### SwiftUI
 
@@ -194,6 +248,9 @@ Conforming types must apply `accept(_:for:)` and `delete(path:from:to:depth:)` b
 
 `InMemorySynchronousStorage` is provided for testing and prototyping. Persistent storages are implemented in separate packages.
 
+Large values (e.g. images) are stored like all other values. Storages may keep them separately (e.g. in files),
+but must return the full values, so that models and SOIL synchronization are not affected.
+
 > In asynchronous contexts, the compiler prefers SOIL's `async` overloads of `tree(for:...)` and `samples(for:)`,
 > so these calls need to be marked with `await`.
 
@@ -216,11 +273,12 @@ If data is written to the storage by other means, call `context.storageDidChange
 - No macros: models subclass `Model`, and property keys are derived from the property names (or set explicitly)
 - String ids for models, instances and properties, forming readable SOIL paths
 - No custom synchronization layer, since SOIL provides hosting, remote access and subscriptions
-- Built-in history for all properties, and read-only snapshots instead of `HistoryView`
+- Built-in history for all properties and instances, and read-only snapshots instead of `HistoryView`
+- Persistence modes and write strategies for properties, including debounced writes
 - Polymorphic references
 - Native SOIL values instead of encoded data
 - Fine-grained observation using `Observation` instead of `ObservableObject`
-- Not (yet) supported: editing contexts, commands
+- Not (yet) supported: commands
 
 ## Contributing
 
