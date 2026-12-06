@@ -84,3 +84,12 @@ final class Note: Model {
     @Property
     var isDone: Bool
 }
+
+final class Document: Model {
+
+    @Property
+    var title: String
+
+    @Property(cached: false)
+    var content: String
+}

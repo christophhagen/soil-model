@@ -70,7 +70,8 @@ public struct Reference<Target: Model> {
         get {
             let wrapper = instance[keyPath: storageKeyPath]
             let key = wrapper.key(for: storageKeyPath)
-            guard let value = instance.read(key, options: wrapper.options, keyPath: wrappedKeyPath) else {
+            // The stored value is cached instead of the instance, to avoid strong references between models
+            guard let value = instance.read(key, options: wrapper.options, keyPath: wrappedKeyPath, convert: { $0 }) else {
                 return nil
             }
             return instance.context.instance(referencedBy: value, as: Target.self)

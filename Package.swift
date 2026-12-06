@@ -30,6 +30,17 @@ let package = Package(
                 .enableUpcomingFeature("InferIsolatedConformances"),
             ],
         ),
+        .executableTarget(
+            name: "SoilModelBenchmarks",
+            dependencies: [
+                "SoilModel",
+                .product(name: "Soil", package: "soil-core-swift"),
+            ],
+            swiftSettings: [
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+            ],
+        ),
         .testTarget(
             name: "SoilModelTests",
             dependencies: [

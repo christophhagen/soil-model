@@ -51,7 +51,7 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
      ```
      */
     open nonisolated class var modelId: PathComponent {
-        String(describing: self)
+        defaultModelIds.id(for: self)
     }
 
     /// The unique id of the instance among all instances of the model
@@ -68,6 +68,10 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
     /// Filled when properties are accessed, since the key paths are only known at that point.
     private var propertyNotifications: [PathComponent: (Model) -> Void] = [:]
 
+    /// The converted values of properties, indexed by property key.
+    /// Entries are removed whenever observers of the property are notified about a change.
+    var cachedValues: [PathComponent: AnyObject] = [:]
+
     /**
      Create a model instance.
      - Warning: Don't call this initializer directly. Use the functions of ``ModelContext`` to create or get instances.
@@ -77,14 +81,13 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
     public required init(context: ModelContext, id: PathComponent) {
         self.context = context
         self.id = id
+        self.instancePath = [Self.modelId, id]
     }
 
     // MARK: Paths
 
     /// The path of the instance, relative to the root of the context
-    public nonisolated var instancePath: Path {
-        [Self.modelId, id]
-    }
+    public nonisolated let instancePath: Path
 
     /// The full path of the instance in the storage
     public var path: Path {
@@ -238,6 +241,7 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
      Notify observers that a property has changed.
      */
     func notifyChange(of key: PathComponent) {
+        cachedValues[key] = nil
         propertyNotifications[key]?(self)
     }
 
@@ -252,6 +256,7 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
      Notify observers that all properties have changed.
      */
     func notifyAllChanges() {
+        cachedValues.removeAll()
         notifyStatusChange()
         for notify in propertyNotifications.values {
             notify(self)
@@ -261,12 +266,37 @@ open class Model: nonisolated Observation.Observable, nonisolated Identifiable, 
     // MARK: Hashable
 
     public nonisolated static func == (lhs: Model, rhs: Model) -> Bool {
-        type(of: lhs).modelId == type(of: rhs).modelId && lhs.id == rhs.id
+        lhs.instancePath == rhs.instancePath
     }
 
     public nonisolated func hash(into hasher: inout Hasher) {
-        hasher.combine(Self.modelId)
-        hasher.combine(id)
+        hasher.combine(instancePath)
+    }
+}
+
+/// The default model ids, since determining the name of a class is expensive
+private nonisolated let defaultModelIds = DefaultModelIds()
+
+/**
+ A cache for the default model ids, which are derived from the class names.
+ */
+private final class DefaultModelIds: @unchecked Sendable {
+
+    private let lock = NSLock()
+
+    /// The model ids, indexed by model type
+    private var ids: [ObjectIdentifier: PathComponent] = [:]
+
+    /// Get the default model id of a type
+    func id(for type: Model.Type) -> PathComponent {
+        lock.withLock {
+            if let id = ids[ObjectIdentifier(type)] {
+                return id
+            }
+            let id = String(describing: type)
+            ids[ObjectIdentifier(type)] = id
+            return id
+        }
     }
 }
 

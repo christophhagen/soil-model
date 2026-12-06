@@ -42,6 +42,16 @@ import Soil
  var lastSeen: Date? // Keeps no history, and skips unchanged values
  ```
 
+ Values are cached after conversion, so that repeated reads don't access the storage.
+ The cache is cleared whenever observers are notified about a change,
+ so data written directly to the storage requires a call to ``ModelContext/storageDidChange(_:at:)``.
+ Disable the cache for very large values, or for value types with reference semantics:
+
+ ```swift
+ @Property(cached: false)
+ var attachment: Data
+ ```
+
  The projected value (e.g. `person.$name`) provides access to the SOIL node of the property, including its history.
  */
 @propertyWrapper
@@ -81,11 +91,12 @@ public struct Property<Value: ValueConvertible> {
      - Parameter key: The unique key of the property within the model. Uses the property name, if `nil`.
      - Parameter persistence: How the values of the property are kept
      - Parameter writeStrategy: When new values are written
+     - Parameter cached: Keep the converted value in memory, until the value changes
      */
-    public init(wrappedValue: Value, _ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always) {
+    public init(wrappedValue: Value, _ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always, cached: Bool = true) {
         self.explicitKey = key
         self.defaultValue = wrappedValue
-        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy)
+        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy, isCached: cached)
     }
 
     /**
@@ -93,11 +104,12 @@ public struct Property<Value: ValueConvertible> {
      - Parameter key: The unique key of the property within the model. Uses the property name, if `nil`.
      - Parameter persistence: How the values of the property are kept
      - Parameter writeStrategy: When new values are written
+     - Parameter cached: Keep the converted value in memory, until the value changes
      */
-    public init(_ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always) where Value: Defaultable {
+    public init(_ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always, cached: Bool = true) where Value: Defaultable {
         self.explicitKey = key
         self.defaultValue = .default
-        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy)
+        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy, isCached: cached)
     }
 
     /**
@@ -105,11 +117,12 @@ public struct Property<Value: ValueConvertible> {
      - Parameter key: The unique key of the property within the model. Uses the property name, if `nil`.
      - Parameter persistence: How the values of the property are kept
      - Parameter writeStrategy: When new values are written
+     - Parameter cached: Keep the converted value in memory, until the value changes
      */
-    public init(_ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always) where Value: ExpressibleByNilLiteral {
+    public init(_ key: PathComponent? = nil, persistence: PropertyPersistence = .history, writeStrategy: WriteStrategy = .always, cached: Bool = true) where Value: ExpressibleByNilLiteral {
         self.explicitKey = key
         self.defaultValue = nil
-        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy)
+        self.options = PropertyOptions(persistence: persistence, writeStrategy: writeStrategy, isCached: cached)
     }
 
     /**
@@ -124,8 +137,9 @@ public struct Property<Value: ValueConvertible> {
         get {
             let wrapper = instance[keyPath: storageKeyPath]
             let key = wrapper.key(for: storageKeyPath)
-            return instance.read(key, options: wrapper.options, keyPath: wrappedKeyPath)
-                .flatMap { Value(soilValue: $0) } ?? wrapper.defaultValue
+            return instance.read(key, options: wrapper.options, keyPath: wrappedKeyPath) { value in
+                value.flatMap { Value(soilValue: $0) } ?? wrapper.defaultValue
+            }
         }
         set {
             let wrapper = instance[keyPath: storageKeyPath]
@@ -174,10 +188,23 @@ extension Model {
         observationRegistrar.withMutation(of: model, keyPath: keyPath, mutation)
     }
 
-    /// Read the value of a property (including pending writes), and track the access for observation
-    func read<M: Model, T>(_ key: PathComponent, options: PropertyOptions, keyPath: KeyPath<M, T>) -> Soil.Value? {
+    /**
+     Read the value of a property (including pending writes), and track the access for observation.
+
+     The converted value is cached (if enabled by the options), so that the storage is only accessed after a change.
+     - Parameter convert: Converts the stored value to the value of the property
+     */
+    func read<M: Model, T, V>(_ key: PathComponent, options: PropertyOptions, keyPath: KeyPath<M, T>, convert: (Soil.Value?) -> V) -> V {
         access(key, keyPath: keyPath)
-        return context.value(at: instancePath + [key], persistence: options.persistence)
+        // The type check also handles duplicate keys with different types
+        if options.isCached, let cached = cachedValues[key] as? CachedValue<V> {
+            return cached.value
+        }
+        let value = convert(context.value(at: instancePath + [key], persistence: options.persistence))
+        if options.isCached {
+            cachedValues[key] = CachedValue(value: value)
+        }
+        return value
     }
 
     /// Write the value of a property according to its options, and notify observers
@@ -188,6 +215,20 @@ extension Model {
         }
         mutate(key, keyPath: keyPath) {
             context.set(value, at: path, options: options)
+            // Not replaced by the new value, since converting the value back may produce a different result
+            cachedValues[key] = nil
         }
+    }
+}
+
+/**
+ A converted property value in the cache of a model.
+ */
+final class CachedValue<Value> {
+
+    let value: Value
+
+    init(value: Value) {
+        self.value = value
     }
 }

@@ -59,7 +59,8 @@ public struct ReferenceList<S: SequenceInitializable> where S.Element: Model {
         get {
             let wrapper = instance[keyPath: storageKeyPath]
             let key = wrapper.key(for: storageKeyPath)
-            guard case .list(let values) = instance.read(key, options: wrapper.options, keyPath: wrappedKeyPath) else {
+            // The stored value is cached instead of the instances, to avoid strong references between models
+            guard case .list(let values) = instance.read(key, options: wrapper.options, keyPath: wrappedKeyPath, convert: { $0 }) else {
                 return S([])
             }
             return S(values.compactMap { instance.context.instance(referencedBy: $0, as: S.Element.self) })

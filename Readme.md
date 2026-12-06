@@ -267,6 +267,8 @@ await remote.include(context.root, depth: nil).wait()
 ```
 
 If data is written to the storage by other means, call `context.storageDidChange(_:at:)` to notify observers.
+Models cache the converted property values until they are notified about a change, so data written without notification is not visible.
+Use `@Property(cached: false)` for properties which should always be read from the storage, e.g. very large values.
 
 ## Differences to StateModel
 

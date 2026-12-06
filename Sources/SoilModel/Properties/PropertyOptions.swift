@@ -51,4 +51,13 @@ struct PropertyOptions: Sendable {
 
     /// When new values are written
     let writeStrategy: WriteStrategy
+
+    /// Keep the converted value in memory, until the value changes
+    let isCached: Bool
+
+    init(persistence: PropertyPersistence, writeStrategy: WriteStrategy, isCached: Bool = true) {
+        self.persistence = persistence
+        self.writeStrategy = writeStrategy
+        self.isCached = isCached
+    }
 }

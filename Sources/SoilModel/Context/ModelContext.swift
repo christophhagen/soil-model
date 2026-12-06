@@ -56,6 +56,9 @@ public final class ModelContext: nonisolated Observation.Observable {
     /// The number of instances created since the last removal of released objects
     private var insertionsSinceCleanup = 0
 
+    /// The editing contexts based on this context, which are notified about changes, since they read from the same storage
+    private var editingContexts: [WeakContext] = []
+
     /**
      Create a context.
      - Parameter storage: The storage containing the model data
@@ -264,6 +267,7 @@ public final class ModelContext: nonisolated Observation.Observable {
             storage.delete(path: fullPath, from: nil, to: sample.time, depth: 0)
         }
         storage.accept(sample, for: fullPath)
+        notifyEditingContexts { $0.storageDidChange(at: fullPath) }
     }
 
     /// Write an empty value to all properties of an instance, so that the default values are used
@@ -291,6 +295,7 @@ public final class ModelContext: nonisolated Observation.Observable {
         discardPendingWrites(below: instance.instancePath)
         storage.delete(path: instance.path, from: nil, to: nil, depth: nil)
         ephemeralStorage.delete(path: instance.path, from: nil, to: nil, depth: nil)
+        notifyEditingContexts { $0.storageDidChange(at: instance.path) }
         instance.notifyAllChanges()
         notifyInstancesChanged(of: type(of: instance).modelId)
     }
@@ -390,10 +395,11 @@ public final class ModelContext: nonisolated Observation.Observable {
     }
 
     /**
-     Notify observers about data deleted from the storage.
-     - Parameter path: The full path of the deleted node in the storage
+     Notify observers about data changed or deleted below a path in the storage.
+     - Parameter path: The full path of the changed node in the storage
      */
-    func storageDidDelete(at path: Path) {
+    func storageDidChange(at path: Path) {
+        notifyEditingContexts { $0.storageDidChange(at: path) }
         guard path.hasPrefix(root) else {
             if root.hasPrefix(path) {
                 notifyAllInstancesChanged()
@@ -423,10 +429,12 @@ public final class ModelContext: nonisolated Observation.Observable {
 
      This function is called by ``receiver`` for external updates.
      Call it manually if data is written to the storage without using the context or its receiver.
+     Otherwise models continue to return their cached values (see ``Property``).
      - Parameter tree: The tree with the changed data
      - Parameter path: The full path of the tree in the storage
      */
     public func storageDidChange(_ tree: any SampleTree, at path: Path) {
+        notifyEditingContexts { $0.storageDidChange(tree, at: path) }
         if path.hasPrefix(root) {
             notify(about: tree, at: path.removing(prefix: root))
             return
@@ -475,6 +483,26 @@ public final class ModelContext: nonisolated Observation.Observable {
         default:
             // Changes to properties (or nested values of properties)
             cachedObject(model: path[0], id: path[1])?.notifyChange(of: path[2])
+        }
+    }
+
+    // MARK: Editing contexts
+
+    private struct WeakContext {
+        weak var value: ModelContext?
+    }
+
+    /// Register an editing context, so that it is notified about changes to the storage
+    func addEditingContext(_ context: ModelContext) {
+        editingContexts = editingContexts.filter { $0.value != nil } + [WeakContext(value: context)]
+    }
+
+    /// Forward a notification to all editing contexts based on this context
+    private func notifyEditingContexts(_ notify: (ModelContext) -> Void) {
+        for context in editingContexts {
+            if let context = context.value {
+                notify(context)
+            }
         }
     }
 

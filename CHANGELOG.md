@@ -19,7 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Editing contexts with `editingContext(isolated:)`, `save()` and `discardChanges()`
 - `Model.instance(in:)` to get an instance in another context
 - `Model.deleteAndClearProperties()`, `Model.propertyKeys`, `Model.history()` and `Model.snapshot(at:)`
+- Property values are cached after conversion, which can be disabled with `@Property(cached: false)`
+- `SoilModelBenchmarks` executable to measure property access (`swift run -c release SoilModelBenchmarks`)
 
 ### Changed
 
 - Models keep a strong reference to their context
+- Data written directly to the storage is only visible after calling `storageDidChange(_:at:)`, since property values are cached
+- Default model ids and instance paths are computed once, instead of on each property access
+
+### Fixed
+
+- Editing contexts are notified about changes to their parent context
+- Saving an editing context notifies observers of ephemeral properties in the parent context

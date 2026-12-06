@@ -44,12 +44,14 @@ struct ModelTests {
         #expect(storage.value(for: ["app", "Person", "alice", "nick"]) == .null)
         #expect(person.nickname == nil)
 
-        // Values written by other SOIL components are visible
+        // Values written by other SOIL components are visible, once the context is notified
         storage.accept(.integer(33), for: ["app", "Person", "alice", "age"])
+        context.storageDidChange(at: ["app", "Person", "alice", "age"])
         #expect(person.age == 33)
 
         // Invalid values fall back to the default
         storage.accept(.string("x"), for: ["app", "Person", "alice", "age"])
+        context.storageDidChange(at: ["app", "Person", "alice", "age"])
         #expect(person.age == 18)
     }
 
@@ -104,6 +106,7 @@ struct ModelTests {
 
         // References to unrelated types are not resolved
         storage.accept(.path(["Person", "alice"]), for: alice.path + ["pet"])
+        context.storageDidChange(at: alice.path + ["pet"])
         #expect(alice.pet == nil)
     }
 

@@ -44,7 +44,9 @@ extension ModelContext {
     public func editingContext(isolated: Bool = false) -> ModelContext {
         // Write pending values, so that they are visible in the editing context
         flushPendingWrites()
-        return ModelContext(editing: self, isolated: isolated)
+        let context = ModelContext(editing: self, isolated: isolated)
+        addEditingContext(context)
+        return context
     }
 
     /**
@@ -73,16 +75,17 @@ extension ModelContext {
         guard let editing else {
             return
         }
-        let changes = editing.storage.commit()
-        editing.ephemeralStorage.commit()
+        let changes = [editing.storage.commit(), editing.ephemeralStorage.commit()]
         guard let parent = editing.parent else {
             return
         }
-        for path in changes.deletedPaths {
-            parent.storageDidDelete(at: path)
-        }
-        if !changes.tree.isEmpty {
-            parent.storageDidChange(changes.tree, at: [])
+        for change in changes {
+            for path in change.deletedPaths {
+                parent.storageDidChange(at: path)
+            }
+            if !change.tree.isEmpty {
+                parent.storageDidChange(change.tree, at: [])
+            }
         }
     }
 
@@ -96,6 +99,7 @@ extension ModelContext {
         discardPendingWrites()
         editing?.storage.discard()
         editing?.ephemeralStorage.discard()
-        notifyAllInstancesChanged()
+        // Also notifies the editing contexts based on this context
+        storageDidChange(at: root)
     }
 }
