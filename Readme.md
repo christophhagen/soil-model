@@ -239,7 +239,7 @@ Models require a `SynchronousStorage`, which is a SOIL `Storage` with synchronou
 
 ```swift
 public protocol SynchronousStorage: Storage {
-    func tree(for path: Path, from start: Timestamp?, to end: Timestamp?, depth: Int?, limitPerNode: Int?) -> any SampleTree
+    func tree(for path: Path, from start: Timestamp?, to end: Timestamp?, depth: Int?, limitPerNode: Int?) -> SampleTree
 }
 ```
 

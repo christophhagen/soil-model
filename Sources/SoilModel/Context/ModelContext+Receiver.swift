@@ -28,7 +28,7 @@ struct ModelContextReceiver: Receiver {
     weak var context: ModelContext?
 
     @discardableResult
-    func accept(_ tree: any SampleTree, for path: Path) -> any Request {
+    func accept(_ tree: SampleTree, for path: Path) -> any Request {
         let request = storage.accept(tree, for: path)
         return AsyncRequest { [context] in
             await request.wait()

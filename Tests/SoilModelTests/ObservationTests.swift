@@ -64,9 +64,9 @@ struct ObservationTests {
         let statusChanged = observe { _ = alice.status }
         let listChanged = observe { _ = context.all(Person.self) }
 
-        let tree = ImmutableSampleTree(children: [
-            "alice": ImmutableSampleTree(children: ["name": ImmutableSampleTree(value: .string("Alice"))]),
-            "bob": ImmutableSampleTree(value: .integer(1)),
+        let tree = SampleTree(children: [
+            "alice": SampleTree(children: ["name": SampleTree(value: .string("Alice"))]),
+            "bob": SampleTree(value: .integer(1)),
         ])
         await context.receiver.accept(tree, for: ["app", "Person"]).wait()
 
@@ -82,11 +82,11 @@ struct ObservationTests {
     func changesAboveRoot() async {
         let alice = context.create(Person.self, id: "alice")
         let statusChanged = observe { _ = alice.status }
-        let tree = ImmutableSampleTree(children: [
-            "app": ImmutableSampleTree(children: [
-                "Person": ImmutableSampleTree(children: ["alice": ImmutableSampleTree(value: .null)])
+        let tree = SampleTree(children: [
+            "app": SampleTree(children: [
+                "Person": SampleTree(children: ["alice": SampleTree(value: .null)])
             ]),
-            "other": ImmutableSampleTree(value: .integer(3)),
+            "other": SampleTree(value: .integer(3)),
         ])
         await context.receiver.accept(tree, for: []).wait()
         #expect(statusChanged.isSet)

@@ -433,7 +433,7 @@ public final class ModelContext: nonisolated Observation.Observable {
      - Parameter tree: The tree with the changed data
      - Parameter path: The full path of the tree in the storage
      */
-    public func storageDidChange(_ tree: any SampleTree, at path: Path) {
+    public func storageDidChange(_ tree: SampleTree, at path: Path) {
         notifyEditingContexts { $0.storageDidChange(tree, at: path) }
         if path.hasPrefix(root) {
             notify(about: tree, at: path.removing(prefix: root))
@@ -444,7 +444,7 @@ public final class ModelContext: nonisolated Observation.Observable {
             return
         }
         // Select the part of the tree below the root
-        var current: (any SampleTree)? = tree
+        var current: SampleTree? = tree
         for component in root.removing(prefix: path) {
             current = current?.children[component]
         }
@@ -454,7 +454,7 @@ public final class ModelContext: nonisolated Observation.Observable {
     }
 
     /// Notify observers about changes, with the path relative to the root
-    private func notify(about tree: any SampleTree, at path: Path) {
+    private func notify(about tree: SampleTree, at path: Path) {
         switch path.count {
         case 0:
             for (modelId, child) in tree.children {

@@ -32,7 +32,7 @@ struct CachingTests {
         storage.accept(sample, for: alice.path + ["name"])
         #expect(alice.name == "Alice")
 
-        context.storageDidChange(ImmutableSampleTree(samples: [sample]), at: alice.path + ["name"])
+        context.storageDidChange(SampleTree(samples: [sample]), at: alice.path + ["name"])
         #expect(alice.name == "Alicia")
     }
 
@@ -86,7 +86,7 @@ struct CachingTests {
     func externalChanges() async {
         let alice = context.create(Person.self, id: "alice") { $0.name = "Alice" }
         #expect(alice.name == "Alice")
-        let tree = ImmutableSampleTree(children: ["name": ImmutableSampleTree(value: .string("Alicia"))])
+        let tree = SampleTree(children: ["name": SampleTree(value: .string("Alicia"))])
         await context.receiver.accept(tree, for: alice.path).wait()
         #expect(alice.name == "Alicia")
     }
@@ -104,7 +104,7 @@ struct CachingTests {
         #expect(edited.name == "Alicia")
 
         // External changes of the parent
-        let tree = ImmutableSampleTree(children: ["name": ImmutableSampleTree(value: .string("Ali"))])
+        let tree = SampleTree(children: ["name": SampleTree(value: .string("Ali"))])
         await context.receiver.accept(tree, for: alice.path).wait()
         #expect(edited.name == "Ali")
 
