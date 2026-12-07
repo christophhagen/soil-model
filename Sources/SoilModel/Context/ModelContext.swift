@@ -5,7 +5,7 @@ import Soil
 /**
  The context that connects models to a SOIL storage.
 
- A context manages the instances of models stored in a ``SynchronousStorage``.
+ A context manages the instances of models stored in a `SynchronousStorage`.
  It ensures that only a single object exists for each instance, so that changes are visible to all observers.
 
  ```swift

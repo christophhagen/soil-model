@@ -15,13 +15,41 @@ jobs:
     name: macOS
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Swift version
         run: swift --version
       - name: Build
         run: swift build --build-tests
       - name: Test
         run: swift test --skip-build
+
+  docs:
+    name: Documentation
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Swift version
+        run: swift --version
+      - name: Generate symbol graphs
+        # Emit symbol graphs while building only the library target.
+        # `swift package dump-symbol-graph` also tries to process the synthesized
+        # test module, which fails on newer toolchains.
+        run: |
+          mkdir -p .build/symbol-graphs
+          swift build --target SoilModel \
+            -Xswiftc -emit-symbol-graph \
+            -Xswiftc -emit-symbol-graph-dir -Xswiftc "$PWD/.build/symbol-graphs" \
+            -Xswiftc -symbol-graph-minimum-access-level -Xswiftc public
+      - name: Build documentation
+        run: |
+          mkdir -p .build/docs-symbols/SoilModel .build/docs
+          find .build/symbol-graphs -name "SoilModel.symbols.json" -o -name "SoilModel@*.symbols.json" | xargs -I{} cp {} .build/docs-symbols/SoilModel/
+          xcrun docc convert Sources/SoilModel/SoilModel.docc \
+            --additional-symbol-graph-dir .build/docs-symbols/SoilModel \
+            --fallback-display-name SoilModel \
+            --fallback-bundle-identifier SoilModel \
+            --output-path .build/docs/SoilModel.doccarchive \
+            --warnings-as-errors
 
   linux:
     name: Linux (Swift ${{ matrix.swift }})
@@ -32,7 +60,7 @@ jobs:
       matrix:
         swift: ["6.2"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Swift version
         run: swift --version
       - name: Build
@@ -48,7 +76,7 @@ jobs:
       matrix:
         swift: ["6.2"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: compnerd/gha-setup-swift@main
         with:
           swift-version: swift-${{ matrix.swift }}-release

@@ -17,7 +17,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/DLR-RB/soil-core-swift.git", branch: "main"),
+        .package(url: "https://github.com/DLR-RB/soil-core-swift.git", from: "1.0.0"),
     ],
     targets: [
         .target(

@@ -1,6 +1,12 @@
 # SoilModel
 
+[![Tests](https://github.com/christophhagen/soil-model/actions/workflows/tests.yml/badge.svg)](https://github.com/christophhagen/soil-model/actions/workflows/tests.yml)
+[![Swift versions](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fchristophhagen%2Fsoil-model%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/christophhagen/soil-model)
+[![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fchristophhagen%2Fsoil-model%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/christophhagen/soil-model)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Define relational data models in Swift, and store them in a synchronous [SOIL](https://github.com/DLR-RB/soil-core-swift) storage.
+The API documentation is available on the [Swift Package Index](https://swiftpackageindex.com/christophhagen/soil-model/documentation/soilmodel).
 
 ```swift
 import Soil
@@ -33,6 +39,26 @@ It requires no macros (and therefore no `swift-syntax`).
 
 **Supported platforms:** macOS 14+, iOS 17+, tvOS 17+, watchOS 10+, Linux, Windows (Swift 6.2).
 The SwiftUI integration (`@Query`) is only available on Apple platforms.
+
+## Installation
+
+Add the package to the dependencies in your `Package.swift`:
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/christophhagen/soil-model.git", from: "1.0.0"),
+],
+targets: [
+    .target(
+        name: "MyTarget",
+        dependencies: [
+            .product(name: "SoilModel", package: "soil-model"),
+        ]
+    ),
+]
+```
+
+SoilModel builds on [SOIL](https://github.com/DLR-RB/soil-core-swift), which is included as a dependency.
 
 ## Storage layout
 

@@ -29,7 +29,7 @@ import Soil
  A default value is required, which is used when the storage contains no (valid) value.
  It can be omitted for optionals (defaulting to `nil`) and types conforming to ``Defaultable``.
 
- `@Property` can be used with all types conforming to ``ValueConvertible``.
+ `@Property` can be used with all types conforming to `ValueConvertible`.
  To link to other models, use ``Reference`` and ``ReferenceList``.
 
  The persistence and write strategy can be specified for each property:

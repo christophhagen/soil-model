@@ -47,7 +47,7 @@ public struct Query<M: Model>: DynamicProperty {
     /**
      Create a sorted query.
      - Parameter filter: The filter to select instances
-     - Parameter sortBy: The key path of the property used for sorting
+     - Parameter keyPath: The key path of the property used for sorting
      - Parameter order: The sort order
      */
     public init<Value: Comparable>(filter: @escaping (M) -> Bool = { _ in true }, sortBy keyPath: KeyPath<M, Value>, order: SortOrder = .forward) {
